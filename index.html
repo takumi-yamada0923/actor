@@ -23,10 +23,14 @@ button.sm{padding:3px 10px;font-size:13px}
 .danger{border-color:var(--red);color:var(--red)}
 .btn:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #9d97d6;outline-offset:1px}
 .wrap{overflow-x:auto;background:#fff;border:1px solid var(--ln);border-radius:6px}
-table{border-collapse:collapse;width:100%;min-width:480px}
-th,td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--ln);white-space:nowrap}
+table{border-collapse:collapse;width:100%;table-layout:fixed}
+th,td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--ln);overflow:hidden;vertical-align:middle}
 th{background:#e9e7f2;font-weight:600}
-td.url{max-width:300px;overflow:hidden;text-overflow:ellipsis}
+/* 長い文字列はセル内で横スクロール */
+.sc{overflow-x:auto;white-space:nowrap;scrollbar-width:thin}
+.c-act{width:26%}.c-code{width:24%}.c-link{width:4.5em}.c-ops{width:5em}
+.ops{display:flex;flex-direction:column;gap:4px}
+@media(max-width:600px){th,td{padding:7px 6px;font-size:13px}.c-link{width:4em}.c-ops{width:4.5em}}
 tr[data-href]{cursor:pointer}
 tr[data-href]:hover{background:#f1effa}
 .form,.card{background:#fff;border:1px solid var(--ln);border-radius:6px;padding:14px 16px}
@@ -39,14 +43,8 @@ input,select{font:inherit;padding:8px;border:1px solid var(--ln);border-radius:6
 .filters{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin:12px 0}
 .filters label{font-size:13px;color:var(--mu);font-weight:400}
 .empty{padding:24px;text-align:center;color:var(--mu)}
-.ext{font-size:12px;margin-left:6px;color:var(--mu)}
 .status{max-width:900px;margin:0 auto;padding:0 16px 16px;color:var(--mu);font-size:13px}
 .err{color:var(--red)}
-.viewer{position:fixed;inset:0;background:#fff;z-index:50;display:flex;flex-direction:column}
-.vbar{display:flex;gap:8px;align-items:center;padding:8px 12px;background:var(--g);color:#fff}
-.vbar .vurl{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
-.vnote{padding:4px 12px;font-size:12px;color:var(--mu);background:#efedf6}
-.viewer iframe{flex:1;border:0;width:100%}
 </style>
 </head>
 <body>
@@ -92,31 +90,8 @@ function showError(e) {
 function missing() {
   app.innerHTML = '<div class="empty">データが見つかりません。<br><a href="#/">女優一覧へ戻る</a></div>';
 }
-// 作品URL：クリックで埋め込み表示。「別タブ」で通常どおり開くこともできる
-const urlCell = u => safeUrl(u)
-  ? `<a class="open-frame" href="${esc(u)}">${esc(u)}</a><a class="ext" href="${esc(u)}" target="_blank" rel="noopener noreferrer">別タブ</a>`
-  : esc(u);
-
-/* ---------- 埋め込みビューア ---------- */
-function openViewer(url) {
-  const d = document.createElement("div");
-  d.className = "viewer";
-  d.innerHTML = `<div class="vbar"><span class="vurl"></span><a class="btn" target="_blank" rel="noopener noreferrer">別タブで開く</a><button type="button">閉じる</button></div>
-    <div class="vnote">表示されない場合は、そのサイトが埋め込み表示を許可していません。「別タブで開く」をお使いください。</div>`;
-  d.querySelector(".vurl").textContent = url;
-  d.querySelector("a").href = url;
-  const f = document.createElement("iframe");
-  f.setAttribute("sandbox", "allow-scripts allow-forms allow-same-origin"); // 親ページの遷移・ポップアップは許可しない
-  f.setAttribute("referrerpolicy", "no-referrer");
-  f.setAttribute("credentialless", "");   // 対応ブラウザでは、Cookie等を保存しない状態で読み込む
-  d.appendChild(f);
-  const close = () => { f.src = "about:blank"; d.remove(); document.removeEventListener("keydown", key); };
-  const key = e => { if (e.key === "Escape") close(); };
-  d.querySelector("button").onclick = close;
-  document.addEventListener("keydown", key);
-  document.body.appendChild(d);
-  f.src = url;
-}
+// 作品URLは「開く」リンクで別タブ表示
+const linkCell = u => safeUrl(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">開く</a>` : "";
 
 /* ---------- 女優一覧 ---------- */
 function viewActresses() {
@@ -124,7 +99,7 @@ function viewActresses() {
   app.innerHTML = `
     <div class="bar"><h2>女優一覧</h2></div>
     <div class="inline"><label>女優名<input id="a-name" maxlength="40" placeholder="女優名を入力"></label><button class="primary" id="a-add">登録</button></div>
-    <div class="wrap"><table style="min-width:0"><thead><tr><th>女優名</th></tr></thead>
+    <div class="wrap"><table><thead><tr><th>女優名</th></tr></thead>
       <tbody>${list.map(a => `<tr data-href="#/actress/${esc(a.id)}"><td>${esc(a.name)}</td></tr>`).join("")}</tbody></table>
       ${list.length ? "" : '<div class="empty">まだ女優が登録されていません。</div>'}</div>`;
   const add = () => {
@@ -149,15 +124,16 @@ function viewActress(id) {
       <div class="btns" style="margin-top:10px"><button class="primary" id="a-save">変更</button><button class="danger" id="a-del">削除</button></div></div>
     <h2>${ew ? "作品の編集" : "作品登録"}</h2>
     <div class="form">
+      <label>コード<input id="w-code" maxlength="40" value="${esc(ew ? ew.code : "")}"></label>
       <label>作品名<input id="w-title" maxlength="150" value="${esc(ew ? ew.title : "")}"></label>
       <label>作品URL<input id="w-url" type="url" maxlength="500" placeholder="https://" value="${esc(ew ? ew.url : "")}"></label>
       <div class="btns"><button class="primary" id="w-save">${ew ? "更新" : "登録"}</button>${ew ? '<button id="w-cancel">キャンセル</button>' : ""}</div>
     </div>
     <h2>作品一覧</h2>
     <div class="wrap"><table>
-      <thead><tr><th>作品名</th><th>作品URL</th><th></th></tr></thead>
-      <tbody>${ws.map(w => `<tr><td>${esc(w.title)}</td><td class="url">${urlCell(w.url)}</td>
-        <td><button class="sm" data-edit="${esc(w.id)}">編集</button> <button class="sm danger" data-del="${esc(w.id)}">削除</button></td></tr>`).join("")}</tbody>
+      <thead><tr><th class="c-code">コード</th><th>作品名</th><th class="c-link">URL</th><th class="c-ops"></th></tr></thead>
+      <tbody>${ws.map(w => `<tr><td><div class="sc">${esc(w.code)}</div></td><td><div class="sc">${esc(w.title)}</div></td><td>${linkCell(w.url)}</td>
+        <td><div class="ops"><button class="sm" data-edit="${esc(w.id)}">編集</button><button class="sm danger" data-del="${esc(w.id)}">削除</button></div></td></tr>`).join("")}</tbody>
     </table>${ws.length ? "" : '<div class="empty">まだ作品が登録されていません。</div>'}</div>`;
 
   $("a-save").onclick = () => {
@@ -173,11 +149,11 @@ function viewActress(id) {
     try { await db.ref().update(upd); location.hash = "#/"; } catch (e) { showError(e); }
   };
   $("w-save").onclick = () => {
-    const title = $("w-title").value.trim(), url = $("w-url").value.trim();
+    const code = $("w-code").value.trim(), title = $("w-title").value.trim(), url = $("w-url").value.trim();
     if (!title) return alert("作品名を入力してください");
     if (!safeUrl(url)) return alert("作品URLは http:// または https:// で始まる形式で入力してください");
-    if (ew) { const wid = editWork; editWork = null; workRef.child(wid).update({ title, url }).catch(showError); }
-    else workRef.push({ actressId: id, title, url, createdAt: Date.now() }).catch(showError);
+    if (ew) { const wid = editWork; editWork = null; workRef.child(wid).update({ code, title, url }).catch(showError); }
+    else workRef.push({ actressId: id, code, title, url, createdAt: Date.now() }).catch(showError);
   };
   if (ew) $("w-cancel").onclick = () => { editWork = null; viewActress(id); };
   app.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => { editWork = b.dataset.edit; viewActress(id); window.scrollTo(0, 0); });
@@ -200,8 +176,8 @@ function viewWorks() {
     const kw = workFilter.q.toLowerCase(), all = workList();
     const rows = all.filter(w => (!workFilter.actress || w.actressId === workFilter.actress) && (!kw || String(w.title).toLowerCase().includes(kw)));
     $("out").innerHTML = `<table>
-      <thead><tr><th>女優名</th><th>作品名</th><th>作品URL</th></tr></thead>
-      <tbody>${rows.map(w => `<tr><td><a href="#/actress/${esc(w.actressId)}">${esc(actName(w.actressId))}</a></td><td>${esc(w.title)}</td><td class="url">${urlCell(w.url)}</td></tr>`).join("")}</tbody></table>
+      <thead><tr><th class="c-act">女優名</th><th class="c-code">コード</th><th>作品名</th><th class="c-link">URL</th></tr></thead>
+      <tbody>${rows.map(w => `<tr><td><div class="sc"><a href="#/actress/${esc(w.actressId)}">${esc(actName(w.actressId))}</a></div></td><td><div class="sc">${esc(w.code)}</div></td><td><div class="sc">${esc(w.title)}</div></td><td>${linkCell(w.url)}</td></tr>`).join("")}</tbody></table>
       ${rows.length ? "" : `<div class="empty">${all.length ? "条件に一致する作品がありません。" : "まだ作品が登録されていません。"}</div>`}`;
   };
   $("f-actress").onchange = draw; $("f-q").oninput = draw;
@@ -218,8 +194,6 @@ function route() {
   missing();
 }
 app.addEventListener("click", e => {
-  const f = e.target.closest("a.open-frame");
-  if (f) { e.preventDefault(); openViewer(f.getAttribute("href")); return; }
   if (e.target.closest("a, button")) return;
   const tr = e.target.closest("tr[data-href]");
   if (tr) location.hash = tr.dataset.href;
