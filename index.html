@@ -28,9 +28,10 @@ th,td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--ln);overflo
 th{background:#e9e7f2;font-weight:600}
 /* 長い文字列はセル内で横スクロール */
 .sc{overflow-x:auto;white-space:nowrap;scrollbar-width:thin}
-.c-act{width:26%}.c-code{width:24%}.c-link{width:4.5em}.c-ops{width:5em}
-.ops{display:flex;flex-direction:column;gap:4px}
-@media(max-width:600px){th,td{padding:7px 6px;font-size:13px}.c-link{width:4em}.c-ops{width:4.5em}}
+.item{display:grid;gap:4px}
+.item .sub{color:var(--mu);font-size:13px}
+.ops{display:flex;gap:6px;flex-wrap:wrap;margin-top:2px}
+@media(max-width:600px){th,td{padding:8px 8px}}
 tr[data-href]{cursor:pointer}
 tr[data-href]:hover{background:#f1effa}
 .form,.card{background:#fff;border:1px solid var(--ln);border-radius:6px;padding:14px 16px}
@@ -90,8 +91,9 @@ function showError(e) {
 function missing() {
   app.innerHTML = '<div class="empty">データが見つかりません。<br><a href="#/">女優一覧へ戻る</a></div>';
 }
-// 作品URLは「開く」リンクで別タブ表示
-const linkCell = u => safeUrl(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">開く</a>` : "";
+// 作品URLは作品名のリンクにして、別タブで表示
+const titleLink = w => safeUrl(w.url) ? `<a href="${esc(w.url)}" target="_blank" rel="noopener noreferrer">${esc(w.title)}</a>` : esc(w.title);
+const codeLine = w => w.code ? `<div class="sc sub">${esc(w.code)}</div>` : "";
 
 /* ---------- 女優一覧 ---------- */
 function viewActresses() {
@@ -131,9 +133,9 @@ function viewActress(id) {
     </div>
     <h2>作品一覧</h2>
     <div class="wrap"><table>
-      <thead><tr><th class="c-code">コード</th><th>作品名</th><th class="c-link">URL</th><th class="c-ops"></th></tr></thead>
-      <tbody>${ws.map(w => `<tr><td><div class="sc">${esc(w.code)}</div></td><td><div class="sc">${esc(w.title)}</div></td><td>${linkCell(w.url)}</td>
-        <td><div class="ops"><button class="sm" data-edit="${esc(w.id)}">編集</button><button class="sm danger" data-del="${esc(w.id)}">削除</button></div></td></tr>`).join("")}</tbody>
+      <thead><tr><th>作品</th></tr></thead>
+      <tbody>${ws.map(w => `<tr><td><div class="item">${codeLine(w)}<div class="sc">${titleLink(w)}</div>
+        <div class="ops"><button class="sm" data-edit="${esc(w.id)}">編集</button><button class="sm danger" data-del="${esc(w.id)}">削除</button></div></div></td></tr>`).join("")}</tbody>
     </table>${ws.length ? "" : '<div class="empty">まだ作品が登録されていません。</div>'}</div>`;
 
   $("a-save").onclick = () => {
@@ -176,8 +178,8 @@ function viewWorks() {
     const kw = workFilter.q.toLowerCase(), all = workList();
     const rows = all.filter(w => (!workFilter.actress || w.actressId === workFilter.actress) && (!kw || String(w.title).toLowerCase().includes(kw)));
     $("out").innerHTML = `<table>
-      <thead><tr><th class="c-act">女優名</th><th class="c-code">コード</th><th>作品名</th><th class="c-link">URL</th></tr></thead>
-      <tbody>${rows.map(w => `<tr><td><div class="sc"><a href="#/actress/${esc(w.actressId)}">${esc(actName(w.actressId))}</a></div></td><td><div class="sc">${esc(w.code)}</div></td><td><div class="sc">${esc(w.title)}</div></td><td>${linkCell(w.url)}</td></tr>`).join("")}</tbody></table>
+      <thead><tr><th>作品</th></tr></thead>
+      <tbody>${rows.map(w => `<tr><td><div class="item"><div class="sc"><a href="#/actress/${esc(w.actressId)}">${esc(actName(w.actressId))}</a></div>${codeLine(w)}<div class="sc">${titleLink(w)}</div></div></td></tr>`).join("")}</tbody></table>
       ${rows.length ? "" : `<div class="empty">${all.length ? "条件に一致する作品がありません。" : "まだ作品が登録されていません。"}</div>`}`;
   };
   $("f-actress").onchange = draw; $("f-q").oninput = draw;
