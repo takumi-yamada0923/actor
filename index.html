@@ -7,6 +7,7 @@
 <title>女優・作品管理</title>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <style>
 :root{--g:#3f3a63;--bg:#f4f3f8;--ln:#d6d3e2;--tx:#1f1d2b;--mu:#6a6780;--red:#b3261e}
 *{box-sizing:border-box}
@@ -43,13 +44,14 @@ input,select{font:inherit;padding:8px;border:1px solid var(--ln);border-radius:6
 .inline label{flex:1;min-width:200px}
 .filters{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin:12px 0}
 .filters label{font-size:13px;color:var(--mu);font-weight:400}
+.note{color:var(--mu);font-size:13px;margin:0}
 .empty{padding:24px;text-align:center;color:var(--mu)}
 .status{max-width:900px;margin:0 auto;padding:0 16px 16px;color:var(--mu);font-size:13px}
 .err{color:var(--red)}
 </style>
 </head>
 <body>
-<header><a class="logo" href="#/">女優・作品管理</a><a href="#/">女優一覧</a><a href="#/works">作品一覧</a></header>
+<header><a class="logo" href="#/">女優・作品管理</a><a href="#/">女優一覧</a><a href="#/works">作品一覧</a><a href="#/import">取り込み</a></header>
 <main id="app"></main>
 <div class="status" id="status">Firebaseに接続しています...</div>
 
@@ -73,6 +75,8 @@ const app = document.getElementById("app");
 const $ = id => document.getElementById(id);
 let actresses = {}, works = {}, loaded = false, gotA = false, gotW = false;
 let editWork = null;                 // 編集中の作品ID
+let holdRender = false;              // 取り込み画面では、データ更新による再描画をしない
+let importPlan = null;
 let workFilter = { actress: "", q: "" };
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -186,11 +190,87 @@ function viewWorks() {
   draw();
 }
 
+/* ---------- 取り込み（Excel / CSV） ---------- */
+// 1行目の見出し：女優 / コード / 作品名 / URL
+function buildPlan(rows) {
+  const keys = Object.keys(rows[0] || {}).map(k => k.trim());
+  const lack = ["女優", "コード", "作品名", "URL"].filter(h => !keys.includes(h));
+  if (lack.length) return { error: `見出しが見つかりません：${lack.join("、")}（1行目に「女優」「コード」「作品名」「URL」が必要です）` };
+  const nameToId = {};
+  actList().forEach(a => { nameToId[a.name] = a.id; });
+  const seen = new Set(workList().map(w => w.actressId + "\n" + w.url));
+  const newActs = {}, usedExisting = new Set(), items = [], skipped = [];
+  let dup = 0;
+  rows.forEach((r0, i) => {
+    const r = {};
+    Object.keys(r0).forEach(k => { r[k.trim()] = String(r0[k] ?? "").trim(); });
+    const line = i + 2, name = r["女優"], code = r["コード"], title = r["作品名"], url = r["URL"];
+    if (!name || !title) { skipped.push(`${line}行目：女優名または作品名が空です`); return; }
+    if (!safeUrl(url)) { skipped.push(`${line}行目：URLが http:// または https:// で始まっていません`); return; }
+    let aid = nameToId[name];
+    if (aid) usedExisting.add(name);
+    else aid = newActs[name] || (newActs[name] = actRef.push().key);
+    const key = aid + "\n" + url;
+    if (seen.has(key)) { dup++; return; }   // 同じ女優・同じURLは重複として取り込まない
+    seen.add(key);
+    items.push({ actressId: aid, code, title, url });
+  });
+  return { rowCount: rows.length, newActs, existing: usedExisting.size, items, dup, skipped };
+}
+function viewImport() {
+  holdRender = true;
+  importPlan = null;
+  app.innerHTML = `
+    <div class="bar"><h2>取り込み</h2><a class="btn" href="#/">一覧へ</a></div>
+    <div class="form">
+      <label>Excelファイル（.xlsx / .csv）<input id="i-file" type="file" accept=".xlsx,.xls,.csv"></label>
+      <p class="note">1行目の見出しを「女優」「コード」「作品名」「URL」にしてください。同じ名前の女優は既存の女優にまとめ、同じ女優・同じURLの作品は重複として取り込みません。</p>
+      <div id="i-sum"></div>
+      <div class="btns"><button class="primary" id="i-go" disabled>取り込む</button></div>
+    </div>`;
+  const sum = $("i-sum"), go = $("i-go");
+  $("i-file").onchange = async e => {
+    const f = e.target.files[0];
+    importPlan = null; go.disabled = true; sum.textContent = "";
+    if (!f) return;
+    if (!window.XLSX) { sum.textContent = "取り込み用ライブラリを読み込めませんでした。通信状況を確認してください。"; return; }
+    try {
+      const wb = XLSX.read(await f.arrayBuffer(), { type: "array" });
+      const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: "" });
+      const pl = buildPlan(rows);
+      if (pl.error) { sum.textContent = pl.error; return; }
+      importPlan = pl;
+      const nNew = Object.keys(pl.newActs).length;
+      sum.innerHTML = `<p>${pl.rowCount}行を読み込みました。</p>
+        <ul><li>女優：新規${nNew}人（既存の${pl.existing}人にもまとめます）</li>
+        <li>作品：${pl.items.length}件を取り込み</li><li>重複のため除外：${pl.dup}件</li><li>エラーのため除外：${pl.skipped.length}件</li></ul>
+        ${pl.skipped.length ? `<p class="note">${pl.skipped.slice(0, 10).map(esc).join("<br>")}${pl.skipped.length > 10 ? "<br>…" : ""}</p>` : ""}`;
+      go.disabled = !(pl.items.length || nNew);
+    } catch (err) { console.error(err); sum.textContent = "ファイルを読み込めませんでした。形式を確認してください。"; }
+  };
+  go.onclick = async () => {
+    const pl = importPlan;
+    if (!pl) return;
+    go.disabled = true; sum.textContent = "取り込み中...";
+    // 取り込んだ順（上の行ほど先頭）に一覧へ並ぶよう、登録日時を少しずつずらす
+    const base = Date.now(), upd = {};
+    Object.entries(pl.newActs).forEach(([name, id], i) => { upd["actresses/" + id] = { name, createdAt: base - i }; });
+    pl.items.forEach((w, i) => { upd["works/" + workRef.push().key] = { ...w, createdAt: base - i }; });
+    try {
+      await db.ref().update(upd);
+      importPlan = null;
+      sum.innerHTML = `取り込みました：女優${Object.keys(pl.newActs).length}人、作品${pl.items.length}件。<br><a href="#/">女優一覧</a>　<a href="#/works">作品一覧</a>`;
+    } catch (e) { showError(e); sum.textContent = "取り込みに失敗しました。"; go.disabled = false; }
+  };
+}
+
 /* ---------- ルーティング ---------- */
 function route() {
   if (!loaded) { app.innerHTML = '<div class="empty">読み込み中...</div>'; return; }
+  holdRender = false;
   const p = (location.hash.slice(1) || "/").split("/").filter(Boolean);
   if (!p.length) return viewActresses();
+  if (p[0] === "import") return viewImport();
   if (p[0] === "works") return viewWorks();
   if (p[0] === "actress" && p[1]) return viewActress(p[1]);
   missing();
@@ -204,11 +284,12 @@ window.addEventListener("hashchange", () => { editWork = null; route(); });
 
 function onData() {
   if (!(gotA && gotW)) return;
+  const first = !loaded;
   loaded = true;
   const st = $("status");
   st.textContent = "接続中：変更はリアルタイムに保存・反映されます";
   st.className = "status";
-  route();
+  if (first || !holdRender) route();
 }
 actRef.on("value", snap => { actresses = snap.val() || {}; gotA = true; onData(); }, showError);
 workRef.on("value", snap => { works = snap.val() || {}; gotW = true; onData(); }, showError);
